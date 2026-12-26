@@ -1,134 +1,110 @@
-
-
-type NavPage = 'gallery' | 'media' | 'archive' | 'about';
+import { EASE_OUT } from '@/lib/motion';
+import type { Page } from '@/hooks/use-page-transition';
 
 interface HudProps {
-  isDarkMode: boolean;
-  onToggleTheme: () => void;
-  onNavigate: (page: string) => void;
-  currentPage: 'gallery' | 'about' | 'archive';
+  currentPage: Page;
   menuOpen: boolean;
-  setMenuOpen: (open: boolean) => void;
-  inspecting?: boolean;
-  onBack?: () => void;
-  entering?: boolean;
+  /** An item is open in the viewer: the menu hides and its glyph becomes a back arrow. */
+  inspecting: boolean;
+  entering: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  onNavigate: (page: Page) => void;
+  onBack: () => void;
+  onToggleTheme: () => void;
 }
 
-const NAV_ITEMS: { label: string; page: NavPage; interactive: boolean }[] = [
-  { label: 'COLLECTION', page: 'gallery', interactive: true },
-  { label: 'ARCHIVE', page: 'archive', interactive: true },
-  { label: 'MEDIA', page: 'media', interactive: false },
-  { label: 'ABOUT', page: 'about', interactive: true },
+/** Items without a page are shown but can't be opened yet. */
+const NAV_ITEMS: { label: string; page?: Page }[] = [
+  { label: 'FEATURED', page: 'featured' },
+  { label: 'ARCHIVE', page: 'archive' },
+  { label: 'MEDIA' },
+  { label: 'ABOUT', page: 'about' },
 ];
 
 const MORPH_MS = 180;
 const ENTER_MS = 600;
-const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const ITEM_STAGGER_MS = 100;
+const OFFSCREEN_LEFT = 'translateX(calc(-100% - 24px))';
+const OFFSCREEN_RIGHT = 'translateX(calc(100% + 24px))';
 
-const Hud = ({ onToggleTheme, onNavigate, currentPage, menuOpen, setMenuOpen, inspecting = false, onBack, entering = false }: HudProps) => {
-  const effectiveMenuOpen = menuOpen && !inspecting;
+const navItemClass = (isCurrent: boolean, isLink: boolean) => {
+  const base = 'ease-in-out whitespace-nowrap w-fit';
+  if (isCurrent) return `${base} text-foreground cursor-default font-normal transition-transform`;
+  if (isLink) {
+    return `${base} text-muted-foreground cursor-pointer hover:text-foreground hover:font-bold transition-[transform,color,font-weight]`;
+  }
+  return `${base} text-muted-foreground cursor-default transition-transform`;
+};
 
-  const itemClass = (page: NavPage, interactive: boolean) => {
-    const isCurrent = currentPage === page;
-    if (isCurrent) {
-      return 'text-foreground cursor-default font-normal transition-transform duration-300 ease-in-out whitespace-nowrap w-fit';
-    }
-    if (interactive) {
-      return 'text-muted-foreground cursor-pointer hover:text-foreground hover:font-bold transition-[transform,color,font-weight] ease-in-out whitespace-nowrap w-fit';
-    }
-    return 'text-muted-foreground cursor-default transition-transform duration-300 ease-in-out whitespace-nowrap w-fit';
-  };
-
-  const handleGlyphClick = () => {
-    if (inspecting) {
-      onBack?.();
-    } else {
-      setMenuOpen(!menuOpen);
-    }
-  };
+const Hud = ({
+  currentPage,
+  menuOpen,
+  inspecting,
+  entering,
+  onMenuOpenChange,
+  onNavigate,
+  onBack,
+  onToggleTheme,
+}: HudProps) => {
+  const showMenu = menuOpen && !inspecting;
+  const glyphStyle = (visible: boolean) => ({
+    opacity: visible ? 1 : 0,
+    transitionDuration: `${MORPH_MS}ms`,
+  });
 
   return (
     <>
       <div className="fixed top-[9px] md:top-[15px] left-[18px] md:left-[24px] z-50 isolate">
         <div
-          className="relative text-xl cursor-pointer transition-all duration-200 hover:font-bold w-[0.6em]"
-          onClick={handleGlyphClick}
+          className="relative text-xl cursor-pointer hover:font-bold w-[0.6em]"
+          onClick={() => (inspecting ? onBack() : onMenuOpenChange(!menuOpen))}
           style={{
-            transform: entering ? 'translateX(calc(-100% - 24px))' : 'translateX(0)',
-            transition: `transform ${ENTER_MS}ms ${ENTER_EASE}`,
+            transform: entering ? OFFSCREEN_LEFT : 'translateX(0)',
+            transition: `transform ${ENTER_MS}ms ${EASE_OUT}`,
           }}
         >
-          {/* Plus / minus toggle (hidden during inspect) */}
-          <span
-            className="transition-opacity"
-            style={{
-              opacity: inspecting ? 0 : (menuOpen ? 0 : 1),
-              transitionDuration: `${MORPH_MS}ms`,
-            }}
-          >
+          {/* Three glyphs stacked in place, crossfading between states */}
+          <span className="transition-opacity" style={glyphStyle(!inspecting && !menuOpen)}>
             +
           </span>
-          <span
-            className="absolute left-0 top-0 transition-opacity"
-            style={{
-              opacity: inspecting ? 0 : (menuOpen ? 1 : 0),
-              transitionDuration: `${MORPH_MS}ms`,
-            }}
-          >
+          <span className="absolute left-0 top-0 transition-opacity" style={glyphStyle(showMenu)}>
             −
           </span>
-          {/* Back arrow (only during inspect) — morphs in as plus/minus fade out */}
-          <span
-            className="absolute left-0 top-0 transition-opacity"
-            style={{
-              opacity: inspecting ? 1 : 0,
-              transitionDuration: `${MORPH_MS}ms`,
-              pointerEvents: inspecting ? 'auto' : 'none',
-            }}
-          >
+          <span className="absolute left-0 top-0 transition-opacity" style={glyphStyle(inspecting)}>
             &lt;
           </span>
         </div>
 
-        <div className="flex flex-col gap-0.5 tracking-wider uppercase mt-0 overflow-visible">
-          {NAV_ITEMS.map((item, i) => (
-            <span
-              key={item.page}
-              className={itemClass(item.page, item.interactive)}
-              style={{
-                transform: effectiveMenuOpen ? 'translateX(0)' : 'translateX(calc(-100% - 24px))',
-                transitionDuration: currentPage === item.page ? '300ms' : '300ms, 200ms',
-                transitionDelay: effectiveMenuOpen
-                  ? `${100 + i * 100}ms`
-                  : `${(NAV_ITEMS.length - i) * 100}ms`,
-              }}
-              onClick={() =>
-                item.interactive &&
-                !inspecting &&
-                currentPage !== item.page &&
-                onNavigate(item.page)
-              }
-            >
-              {item.label}
-            </span>
-          ))}
+        <div className="flex flex-col gap-0.5 tracking-wider uppercase">
+          {NAV_ITEMS.map(({ label, page }, i) => {
+            const isCurrent = page === currentPage;
+            return (
+              <span
+                key={label}
+                className={navItemClass(isCurrent, page !== undefined)}
+                style={{
+                  transform: showMenu ? 'translateX(0)' : OFFSCREEN_LEFT,
+                  transitionDuration: isCurrent ? '300ms' : '300ms, 200ms',
+                  transitionDelay: `${(showMenu ? i + 1 : NAV_ITEMS.length - i) * ITEM_STAGGER_MS}ms`,
+                }}
+                onClick={() => {
+                  if (page && !isCurrent && !inspecting) onNavigate(page);
+                }}
+              >
+                {label}
+              </span>
+            );
+          })}
         </div>
       </div>
 
       <div
-        className="fixed top-[18px] md:top-[24px] right-[18px] md:right-[24px] w-3 h-3 bg-foreground rounded-full cursor-pointer hover:scale-110 transition-transform duration-200 z-50"
-        style={
-          entering
-            ? {
-                transform: 'translateX(calc(100% + 24px))',
-                transitionDuration: `${ENTER_MS}ms`,
-                transitionTimingFunction: ENTER_EASE,
-              }
-            : {
-                transitionDuration: `${ENTER_MS}ms, 200ms`,
-                transitionTimingFunction: `${ENTER_EASE}, ease`,
-              }
-        }
+        className="fixed top-[18px] md:top-[24px] right-[18px] md:right-[24px] w-3 h-3 bg-foreground rounded-full cursor-pointer hover:scale-110 transition-transform z-50"
+        style={{
+          transform: entering ? OFFSCREEN_RIGHT : undefined,
+          transitionDuration: `${ENTER_MS}ms`,
+          transitionTimingFunction: EASE_OUT,
+        }}
         onClick={onToggleTheme}
       />
     </>

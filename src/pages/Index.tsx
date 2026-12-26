@@ -1,188 +1,100 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import Gallery from '@/components/Gallery';
+import { useCallback, useRef, useState, type CSSProperties } from 'react';
 import Clock from '@/components/Clock';
-import Archive from '@/components/Archive';
-import IntroVideo from '@/components/IntroVideo';
-import About from '@/pages/About';
+import Gallery from '@/components/Gallery';
 import Hud from '@/components/Hud';
+import IntroVideo from '@/components/IntroVideo';
+import { ARCHIVE_ITEMS } from '@/data/archive-items';
+import { PAGE_SLIDE_MS, usePageTransition, type Page } from '@/hooks/use-page-transition';
+import { useTheme } from '@/hooks/use-theme';
+import { EASE_OUT } from '@/lib/motion';
+import About from '@/pages/About';
 
-type Page = 'gallery' | 'about' | 'archive';
-
-const SLIDE_MS = 600;
-const SLIDE_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const slideStyle = (offset: number): CSSProperties => ({
+  transform: `translateY(${offset}px)`,
+  transition: `transform ${PAGE_SLIDE_MS}ms ${EASE_OUT}`,
+  willChange: 'transform',
+});
 
 const Index = () => {
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    const saved = localStorage.getItem('theme');
-    return saved !== null ? saved === 'dark' : true;
-  });
+  const { isDarkMode, toggleTheme } = useTheme();
+  const { page, outgoing, sliding, goToPage } = usePageTransition('featured');
   const [showIntro, setShowIntro] = useState(true);
-  const [introEntering, setIntroEntering] = useState(true);
-  const [displayedPage, setDisplayedPage] = useState<Page>('gallery');
-  const [outgoingPage, setOutgoingPage] = useState<Page | null>(null);
-  const [incomingActive, setIncomingActive] = useState(false);
+  const [entering, setEntering] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [hudVisible, setHudVisible] = useState(false);
   const [inspecting, setInspecting] = useState(false);
-  const [outgoingScroll, setOutgoingScroll] = useState(0);
-  const [outgoingContainerHeight, setOutgoingContainerHeight] = useState(() => typeof window !== 'undefined' ? window.innerHeight : 0);
-  const [outgoingSlideAmount, setOutgoingSlideAmount] = useState(() => typeof window !== 'undefined' ? window.innerHeight : 0);
   const [themeLocked, setThemeLocked] = useState(false);
-  const transitionTimer = useRef<number | null>(null);
-  const galleryBackRef = useRef<(() => void) | null>(null);
-
-  useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-    localStorage.setItem('theme', isDarkMode ? 'dark' : 'light');
-  }, [isDarkMode]);
-
-  const toggleTheme = () => {
-    if (themeLocked) return;
-    setIsDarkMode(!isDarkMode);
-  };
+  /** Closes the open item. Null while no item is open. */
+  const closeItemRef = useRef<(() => void) | null>(null);
 
   const handleIntroComplete = useCallback(() => {
     setShowIntro(false);
-    setHudVisible(true);
+    // Two frames: the off-screen start position has to be painted before the entrance begins.
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setIntroEntering(false);
-      });
+      requestAnimationFrame(() => setEntering(false));
     });
   }, []);
 
-  const goToPage = useCallback((page: Page) => {
-    setDisplayedPage((curr) => {
-      if (curr === page || outgoingPage) return curr;
-      const vh = window.innerHeight;
-      let lowerImageBottom = vh;
-      document.querySelectorAll('img').forEach(img => {
-        const rect = img.getBoundingClientRect();
-        if (rect.top < vh && rect.bottom > vh) {
-          lowerImageBottom = Math.max(lowerImageBottom, rect.bottom);
-        }
-      });
-      setOutgoingContainerHeight(lowerImageBottom);
-      setOutgoingSlideAmount(lowerImageBottom);
-      setOutgoingScroll(window.scrollY);
-      window.scrollTo(0, 0);
-      setOutgoingPage(curr);
-      setIncomingActive(false);
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => setIncomingActive(true));
-      });
-      if (transitionTimer.current) window.clearTimeout(transitionTimer.current);
-      transitionTimer.current = window.setTimeout(() => {
-        setOutgoingPage(null);
-        transitionTimer.current = null;
-      }, SLIDE_MS);
-      return page;
-    });
-  }, [outgoingPage]);
-
-  useEffect(() => {
-    return () => {
-      if (transitionTimer.current) window.clearTimeout(transitionTimer.current);
-    };
+  const handleCloseHandlerChange = useCallback((close: (() => void) | null) => {
+    closeItemRef.current = close;
   }, []);
 
-  const handleNavigate = (page: string) => {
-    if (page === 'gallery' || page === 'about' || page === 'archive') goToPage(page);
+  const handleBack = () => {
+    if (closeItemRef.current) closeItemRef.current();
+    else goToPage('featured');
   };
 
-  const handleBackHandlerReady = useCallback((handler: (() => void) | null) => {
-    galleryBackRef.current = handler;
-  }, []);
-
-  const handleHudBack = useCallback(() => {
-    if (displayedPage === 'about') {
-      goToPage('gallery');
-      return;
+  const renderPage = (target: Page, isExiting = false) => {
+    switch (target) {
+      case 'featured':
+        return <Clock entering={entering} />;
+      case 'archive':
+        return (
+          <Gallery
+            items={ARCHIVE_ITEMS}
+            isDarkMode={isDarkMode}
+            isExiting={isExiting}
+            onInspectChange={setInspecting}
+            onCloseHandlerChange={handleCloseHandlerChange}
+            onLockTheme={setThemeLocked}
+          />
+        );
+      case 'about':
+        return <About />;
     }
-    if (displayedPage === 'archive' && !galleryBackRef.current) {
-      goToPage('gallery');
-      return;
-    }
-    galleryBackRef.current?.();
-  }, [displayedPage, goToPage]);
-
-  const renderPage = (page: Page, isExiting = false) => {
-    if (page === 'about') {
-      return <About />;
-    }
-    if (page === 'archive') {
-      return (
-        <Archive
-          onInspectChange={setInspecting}
-          onBackHandlerReady={handleBackHandlerReady}
-          isExiting={isExiting}
-          isDarkMode={isDarkMode}
-          onLockTheme={setThemeLocked}
-        />
-      );
-    }
-    return <Clock entering={introEntering} />;
   };
 
   if (showIntro) {
     return <IntroVideo isDarkMode={isDarkMode} onComplete={handleIntroComplete} />;
   }
 
-  const hudCurrentPage: 'gallery' | 'about' | 'archive' = displayedPage;
-
-  const transitioning = outgoingPage !== null;
-
   return (
     <>
       <div aria-hidden className="fixed inset-0 -z-10 bg-background" />
 
-      {hudVisible && (
-        <Hud
-          isDarkMode={isDarkMode}
-          onToggleTheme={toggleTheme}
-          onNavigate={handleNavigate}
-          currentPage={hudCurrentPage}
-          menuOpen={menuOpen}
-          setMenuOpen={setMenuOpen}
-          inspecting={inspecting}
-          onBack={handleHudBack}
-          entering={introEntering}
-        />
-      )}
+      <Hud
+        currentPage={page}
+        menuOpen={menuOpen}
+        inspecting={inspecting}
+        entering={entering}
+        onMenuOpenChange={setMenuOpen}
+        onNavigate={goToPage}
+        onBack={handleBack}
+        onToggleTheme={() => {
+          if (!themeLocked) toggleTheme();
+        }}
+      />
 
-      <div
-        key={displayedPage}
-        style={
-          transitioning
-            ? {
-                transform: !incomingActive ? `translateY(${outgoingSlideAmount}px)` : 'translateY(0)',
-                transition: `transform ${SLIDE_MS}ms ${SLIDE_EASE}`,
-                willChange: 'transform',
-              }
-            : undefined
-        }
-      >
-        {renderPage(displayedPage)}
+      <div key={page} style={outgoing ? slideStyle(sliding ? 0 : outgoing.distance) : undefined}>
+        {renderPage(page)}
       </div>
 
-      {outgoingPage && (
+      {outgoing && (
         <div
           aria-hidden
           className="fixed inset-x-0 top-0 z-30 overflow-hidden bg-background pointer-events-none"
-          style={{
-            height: `${outgoingContainerHeight}px`,
-            transform: incomingActive ? `translateY(-${outgoingSlideAmount}px)` : 'translateY(0)',
-            transition: `transform ${SLIDE_MS}ms ${SLIDE_EASE}`,
-            willChange: 'transform',
-          }}
+          style={{ height: outgoing.distance, ...slideStyle(sliding ? -outgoing.distance : 0) }}
         >
-          <div style={{ transform: `translateY(-${outgoingScroll}px)` }}>
-            {renderPage(outgoingPage, true)}
-          </div>
+          <div style={{ transform: `translateY(-${outgoing.scrollY}px)` }}>{renderPage(outgoing.page, true)}</div>
         </div>
       )}
     </>

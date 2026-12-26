@@ -1,6 +1,12 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
 import introDark from '@/assets/intro-dark.mp4';
 import introLight from '@/assets/intro-light.mp4';
+
+/** How long the intro shows once the video is ready. The fade is part of the video. */
+const INTRO_MS = 1720;
+/** Start the countdown anyway if the video hasn't loaded by then. */
+const LOAD_TIMEOUT_MS = 3000;
+const START_EVENTS = ['loadeddata', 'canplay', 'playing', 'error'] as const;
 
 interface IntroVideoProps {
   isDarkMode: boolean;
@@ -8,61 +14,31 @@ interface IntroVideoProps {
 }
 
 const IntroVideo = ({ isDarkMode, onComplete }: IntroVideoProps) => {
-  const [hidden, setHidden] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const hasStarted = useRef(false);
-  const hasCompleted = useRef(false);
-
-  const completeIntro = useCallback(() => {
-    if (hasCompleted.current) return;
-    hasCompleted.current = true;
-    setHidden(true);
-    onComplete();
-  }, [onComplete]);
-
-  const startSequence = useCallback(() => {
-    if (hasStarted.current) return;
-    hasStarted.current = true;
-    timerRef.current = setTimeout(() => {
-      completeIntro();
-    }, 1720);
-  }, [completeIntro]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    const onReady = () => startSequence();
-    const onError = () => startSequence();
+    let unmounted = false;
+    let countdown: number | undefined;
+    const startCountdown = () => {
+      if (unmounted) return;
+      countdown ??= window.setTimeout(onComplete, INTRO_MS);
+    };
 
-    if (video.readyState >= 3) startSequence();
-
-    video.addEventListener('loadeddata', onReady);
-    video.addEventListener('canplay', onReady);
-    video.addEventListener('playing', onReady);
-    video.addEventListener('error', onError);
-
-    void video.play().catch(() => startSequence());
-
-    const fallback = setTimeout(() => startSequence(), 3000);
+    if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) startCountdown();
+    START_EVENTS.forEach((event) => video.addEventListener(event, startCountdown));
+    video.play().catch(startCountdown);
+    const loadTimeout = window.setTimeout(startCountdown, LOAD_TIMEOUT_MS);
 
     return () => {
-      video.removeEventListener('loadeddata', onReady);
-      video.removeEventListener('canplay', onReady);
-      video.removeEventListener('playing', onReady);
-      video.removeEventListener('error', onError);
-      clearTimeout(fallback);
+      unmounted = true;
+      START_EVENTS.forEach((event) => video.removeEventListener(event, startCountdown));
+      window.clearTimeout(loadTimeout);
+      window.clearTimeout(countdown);
     };
-  }, [startSequence]);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  if (hidden) return null;
+  }, [onComplete]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background">
@@ -76,6 +52,7 @@ const IntroVideo = ({ isDarkMode, onComplete }: IntroVideoProps) => {
           playsInline
           preload="auto"
         />
+        {/* Hide the rendering artifacts along the video's edges */}
         <div className="absolute top-0 left-0 right-0 h-[5px] bg-background" />
         <div className="absolute bottom-0 left-0 right-0 h-[5px] bg-background" />
         <div className="absolute top-0 left-0 bottom-0 w-[5px] bg-background" />

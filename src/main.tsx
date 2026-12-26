@@ -1,5 +1,8 @@
-import { createRoot } from 'react-dom/client'
-import App from './App.tsx'
-import './index.css'
+import { createRoot } from 'react-dom/client';
+import App from './App';
+import { preloadAssets } from './lib/preload-assets';
+import './index.css';
 
-createRoot(document.getElementById("root")!).render(<App />);
+preloadAssets();
+
+createRoot(document.getElementById('root')!).render(<App />);

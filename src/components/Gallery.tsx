@@ -1,435 +1,247 @@
-import { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
-import ImageViewer, { ImageViewerHandle } from '@/components/ImageViewer';
-import gallery1 from '@/assets/gallery-1.jpg';
-import gallery2 from '@/assets/gallery-2.jpg';
-import gallery3 from '@/assets/gallery-3.jpg';
-import gallery4 from '@/assets/gallery-4.jpg';
-import gallery5 from '@/assets/gallery-5.jpg';
-
-export interface ItemData {
-  id: number;
-  title: string;
-  main: string;
-  variations: string[];
-  description: string;
-  compactMd?: boolean;
-  transitionVideos?: { light: string; dark: string }[];
-  resetTransitionVideos?: { light: string; dark: string }[];
-}
-
-const preloadImage = (src: string) => new Promise<void>((resolve) => {
-  const img = new Image();
-
-  const finish = () => {
-    img.onload = null;
-    img.onerror = null;
-
-    if (typeof img.decode === 'function') {
-      img.decode().then(() => undefined).catch(() => undefined).finally(resolve);
-      return;
-    }
-
-    resolve();
-  };
-
-  img.onload = finish;
-  img.onerror = () => {
-    img.onload = null;
-    img.onerror = null;
-    resolve();
-  };
-  img.src = src;
-
-  if (img.complete) finish();
-});
-
-const PLACEHOLDER_TRANSITIONS: { light: string; dark: string }[] = [
-  { light: '/transitions/placeholder1.mp4', dark: '/transitions/placeholder1.mp4' },
-  { light: '/transitions/placeholder2.mp4', dark: '/transitions/placeholder2.mp4' },
-  { light: '/transitions/placeholder3.mp4', dark: '/transitions/placeholder3.mp4' },
-  { light: '/transitions/placeholder4.mp4', dark: '/transitions/placeholder4.mp4' },
-];
-
-// Reset transitions: index i = transition from variation i back to variation 0.
-// Index 0 is unused (already at variation 0).
-const PLACEHOLDER_RESET_TRANSITIONS: { light: string; dark: string }[] = [
-  { light: '/transitions/reset1.mp4', dark: '/transitions/reset1.mp4' },
-  { light: '/transitions/reset1.mp4', dark: '/transitions/reset1.mp4' },
-  { light: '/transitions/reset2.mp4', dark: '/transitions/reset2.mp4' },
-  { light: '/transitions/reset3.mp4', dark: '/transitions/reset3.mp4' },
-];
-
-const ITEMS: ItemData[] = [
-  {
-    id: 1,
-    title: 'ZIP H∞DIE',
-    main: gallery2,
-    variations: [gallery2, gallery3, gallery4, gallery5],
-    description: 'ZIP H∞DIE\nCOTTON FRENCH TERRY\nSEAMLESS',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-  {
-    id: 2,
-    title: 'SHIRT',
-    main: gallery3,
-    variations: [gallery3, gallery4, gallery5, gallery1],
-    description: 'SHIRT\nCOTTON KNIT\nSEAMLESS\n“WET GRAVEL”',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-  {
-    id: 3,
-    title: 'DENIM PANT',
-    main: gallery4,
-    variations: [gallery4, gallery5, gallery1, gallery2],
-    description: 'DENIM PANT\nSEAMLESS WRAP AROUND\nELASTIC WAIST\nYES, BACK ZIP',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-  {
-    id: 4,
-    title: 'SHIRT',
-    main: gallery5,
-    variations: [gallery5, gallery1, gallery2, gallery3],
-    description: 'SHIRT\nCOTTON\nSEAMLESS\n“STEEL WOOL”',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-  {
-    id: 5,
-    title: 'PANT',
-    main: gallery1,
-    variations: [gallery1, gallery2, gallery3, gallery4],
-    description: 'PANT\nCOTTON CANVAS\nSEAMLESS WRAP AROUND\nDRAWSTRING WAIST\n“STEEL WOOL”',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-  {
-    id: 6,
-    title: 'BOOT',
-    main: gallery2,
-    variations: [gallery2, gallery3, gallery4, gallery5],
-    description: 'BOOT\nTO BE CRAFTED\n(NOT CONCRETE YET)',
-    transitionVideos: PLACEHOLDER_TRANSITIONS,
-    resetTransitionVideos: PLACEHOLDER_RESET_TRANSITIONS,
-  },
-];
-
-const DEFAULT_IMAGE_SOURCES = Array.from(new Set(ITEMS.map((item) => item.main)));
-const defaultFirstImageReadyPromise = preloadImage(ITEMS[0].main);
-void Promise.all(DEFAULT_IMAGE_SOURCES.map(preloadImage));
-
-interface GalleryProps {
-  onInspectChange?: (inspecting: boolean) => void;
-  onBackHandlerReady?: (handler: (() => void) | null) => void;
-  entering?: boolean;
-  items?: ItemData[];
-  isExiting?: boolean;
-  isDarkMode?: boolean;
-  onLockTheme?: (locked: boolean) => void;
-}
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import ImageViewer, { type ImageViewerHandle } from '@/components/ImageViewer';
+import type { GalleryItem } from '@/data/types';
+import { EASE_OUT } from '@/lib/motion';
+import { preloadImage } from '@/lib/preload-image';
 
 const FADE_MS = 133;
 const FLIP_MS = 300;
-const FLIP_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
-const ENTER_MS = 600;
-const ENTER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+/** Show the first image after this long even if it hasn't finished loading. */
+const FIRST_IMAGE_TIMEOUT_MS = 1500;
 
-const Gallery = ({ onInspectChange, onBackHandlerReady, entering = false, items, isExiting = false, isDarkMode = true, onLockTheme }: GalleryProps) => {
-  const data = items ?? ITEMS;
-  const firstImageReadyPromise = useMemo(
-    () => (items ? preloadImage(data[0].main) : defaultFirstImageReadyPromise),
-    [items, data]
+interface GalleryProps {
+  items: GalleryItem[];
+  isDarkMode: boolean;
+  /** This copy is sliding out during a page change. */
+  isExiting: boolean;
+  onInspectChange: (inspecting: boolean) => void;
+  /** Receives a function that closes the open item, or null when none is open. */
+  onCloseHandlerChange: (close: (() => void) | null) => void;
+  onLockTheme: (locked: boolean) => void;
+}
+
+const clearImageAnimation = (el: HTMLElement) => {
+  el.getAnimations().forEach((animation) => animation.cancel());
+  el.style.transform = '';
+  el.style.transformOrigin = '';
+  el.style.opacity = '';
+};
+
+/** Moves `el` from `from` to where it sits now (`to`), scaling along the way. */
+const flip = (el: HTMLElement, from: DOMRect, to: DOMRect) =>
+  el.animate(
+    [
+      {
+        transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+        transformOrigin: 'top left',
+      },
+      { transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left' },
+    ],
+    { duration: FLIP_MS, easing: EASE_OUT, fill: 'both' },
   );
-  useEffect(() => {
-    if (!items) return;
-    const sources = Array.from(new Set(items.map((i) => i.main)));
-    void Promise.all(sources.map(preloadImage));
-  }, [items]);
-  const [selectedItem, setSelectedItem] = useState<ItemData | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [firstReady, setFirstReady] = useState(false);
+
+/**
+ * A vertical list of images. Clicking one fades the others out and flies it into
+ * the viewer; closing the viewer flies it back to its place in the list.
+ */
+const Gallery = ({
+  items,
+  isDarkMode,
+  isExiting,
+  onInspectChange,
+  onCloseHandlerChange,
+  onLockTheme,
+}: GalleryProps) => {
+  /** The item in the viewer. */
+  const [openItem, setOpenItem] = useState<GalleryItem | null>(null);
+  /** The item being opened, shown or closed. Outlives `openItem` until it has flown back. */
+  const [activeId, setActiveId] = useState<number | null>(null);
   const [animating, setAnimating] = useState(false);
   const [othersFaded, setOthersFaded] = useState(false);
-  const scrollPosRef = useRef(0);
-  const galleryImgRefs = useRef<Map<number, HTMLImageElement>>(new Map());
-  const viewerRef = useRef<ImageViewerHandle>(null);
-  const fromRectRef = useRef<DOMRect | null>(null);
-  const backFromRectRef = useRef<DOMRect | null>(null);
-  const currentAnimRef = useRef<Animation | null>(null);
-  const selectTimeoutRef = useRef<number | null>(null);
+  const [firstReady, setFirstReady] = useState(false);
 
-  const clearImageAnimation = useCallback((el: HTMLElement | null) => {
-    if (!el) return;
-    el.getAnimations().forEach((animation) => animation.cancel());
-    el.style.transform = '';
-    el.style.transformOrigin = '';
-    el.style.opacity = '';
+  const viewerRef = useRef<ImageViewerHandle>(null);
+  const listImagesRef = useRef(new Map<number, HTMLImageElement>());
+  const scrollYRef = useRef(0);
+  const openFromRectRef = useRef<DOMRect | null>(null);
+  const closeFromRectRef = useRef<DOMRect | null>(null);
+  const flipRef = useRef<Animation | null>(null);
+  const openTimerRef = useRef<number>();
+
+  const stopAnimations = useCallback(() => {
+    window.clearTimeout(openTimerRef.current);
+    flipRef.current?.cancel();
+    flipRef.current = null;
   }, []);
+
+  useEffect(() => stopAnimations, [stopAnimations]);
 
   useEffect(() => {
     let cancelled = false;
-    const fallback = window.setTimeout(() => {
+    const showFirst = () => {
       if (!cancelled) setFirstReady(true);
-    }, 1500);
-
-    firstImageReadyPromise.finally(() => {
-      if (!cancelled) setFirstReady(true);
-    });
-
+    };
+    const timeout = window.setTimeout(showFirst, FIRST_IMAGE_TIMEOUT_MS);
+    void preloadImage(items[0].main).then(showFirst);
     return () => {
       cancelled = true;
-      window.clearTimeout(fallback);
+      window.clearTimeout(timeout);
     };
-  }, []);
+  }, [items]);
 
-  useEffect(() => {
+  /** Runs the FLIP as soon as `el` has a size. Returns a function that abandons it. */
+  const runFlip = useCallback((el: HTMLElement, from: DOMRect, onStart: () => void, onDone: () => void) => {
+    let cancelled = false;
+    const run = () => {
+      if (cancelled) return;
+      const to = el.getBoundingClientRect();
+      if (to.width === 0 || to.height === 0) {
+        requestAnimationFrame(run);
+        return;
+      }
+      clearImageAnimation(el);
+      flipRef.current?.cancel();
+      const animation = flip(el, from, to);
+      flipRef.current = animation;
+      onStart();
+      animation.finished
+        .then(() => {
+          if (cancelled) return;
+          clearImageAnimation(el);
+          flipRef.current = null;
+          onDone();
+        })
+        .catch(() => undefined); // Rejects when the animation is cancelled.
+    };
+    run();
     return () => {
-      if (selectTimeoutRef.current) {
-        window.clearTimeout(selectTimeoutRef.current);
-      }
-      if (currentAnimRef.current) {
-        currentAnimRef.current.cancel();
-        currentAnimRef.current = null;
-      }
+      cancelled = true;
     };
   }, []);
 
-  const flipAnimate = useCallback((el: HTMLElement, fromRect: DOMRect, toRect: DOMRect) => {
-    const dx = fromRect.left - toRect.left;
-    const dy = fromRect.top - toRect.top;
-    const sx = fromRect.width / toRect.width;
-    const sy = fromRect.height / toRect.height;
-
-    if (currentAnimRef.current) {
-      currentAnimRef.current.cancel();
-    }
-
-    const anim = el.animate(
-      [
-        { transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' },
-        { transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left' },
-      ],
-      { duration: FLIP_MS, easing: FLIP_EASE, fill: 'both' }
-    );
-    currentAnimRef.current = anim;
-    return anim;
-  }, []);
-
-  const handleSelectItem = (item: ItemData) => {
+  const handleOpen = (item: GalleryItem, image: HTMLImageElement) => {
     if (animating) return;
-    const galleryImg = galleryImgRefs.current.get(item.id);
-    if (!galleryImg) {
-      setSelectedId(item.id);
-      setSelectedItem(item);
-      onInspectChange?.(true);
-      return;
-    }
 
-    scrollPosRef.current = window.scrollY;
-    setSelectedId(item.id);
+    scrollYRef.current = window.scrollY;
+    setActiveId(item.id);
     setAnimating(true);
     setOthersFaded(true);
-    onInspectChange?.(true);
+    onInspectChange(true);
 
-    // After non-clicked items fade out, capture the clicked image rect
-    // (it stayed put) and swap to the viewer to perform the FLIP.
-    if (selectTimeoutRef.current) {
-      window.clearTimeout(selectTimeoutRef.current);
-    }
-
-    selectTimeoutRef.current = window.setTimeout(() => {
-      const stillThere = galleryImgRefs.current.get(item.id);
-      fromRectRef.current = (stillThere ?? galleryImg).getBoundingClientRect();
-      setSelectedItem(item);
-      selectTimeoutRef.current = null;
+    // Swap to the viewer once the other images have faded out.
+    window.clearTimeout(openTimerRef.current);
+    openTimerRef.current = window.setTimeout(() => {
+      openFromRectRef.current = image.getBoundingClientRect();
+      setOpenItem(item);
     }, FADE_MS);
   };
 
-  // After viewer mounts, run the FLIP from gallery rect to viewer rect
+  // Opening: once the viewer is mounted, fly the image from the list into it.
   useLayoutEffect(() => {
-    if (!selectedItem || !animating || !fromRectRef.current) return;
-    const viewerImg = viewerRef.current?.getImageEl();
-    if (!viewerImg) return;
+    const image = viewerRef.current?.getImageEl();
+    const from = openFromRectRef.current;
+    if (!openItem || !animating || !image || !from) return;
 
-    let cancelled = false;
-    const run = () => {
-      const toRect = viewerImg.getBoundingClientRect();
-      if (toRect.width === 0 || toRect.height === 0) {
-        requestAnimationFrame(run);
-        return;
-      }
-      clearImageAnimation(viewerImg);
-      const anim = flipAnimate(viewerImg, fromRectRef.current!, toRect);
-      anim.finished.then(() => {
-        if (cancelled) return;
-        clearImageAnimation(viewerImg);
-        setAnimating(false);
-        currentAnimRef.current = null;
-      }).catch(() => {});
-    };
-    run();
+    return runFlip(
+      image,
+      from,
+      () => undefined,
+      () => setAnimating(false),
+    );
+  }, [openItem, animating, runFlip]);
 
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedItem, clearImageAnimation, flipAnimate, animating]);
-
-  const handleBack = useCallback(async () => {
-    if (!selectedItem) return;
+  const handleClose = useCallback(async () => {
     await viewerRef.current?.prepareForReturnToThumbnail();
+    const image = viewerRef.current?.getImageEl();
+    if (!image) return;
 
-    const viewerImg = viewerRef.current?.getImageEl();
-    if (!viewerImg) {
-      setSelectedItem(null);
-      setOthersFaded(false);
-      onInspectChange?.(false);
-      return;
-    }
-
-    const fromRect = viewerImg.getBoundingClientRect();
-
-    backFromRectRef.current = fromRect;
+    closeFromRectRef.current = image.getBoundingClientRect();
     setAnimating(true);
-    onInspectChange?.(false);
-    setSelectedItem(null);
-  }, [selectedItem, flipAnimate, onInspectChange]);
+    setOpenItem(null);
+    onInspectChange(false);
+  }, [onInspectChange]);
 
+  // Closing: once the list is back, fly the image from the viewer to its place.
   useLayoutEffect(() => {
-    if (selectedItem || !animating || selectedId === null || !backFromRectRef.current) return;
+    const from = closeFromRectRef.current;
+    if (openItem || !animating || activeId === null || !from) return;
 
-    window.scrollTo(0, scrollPosRef.current);
-    const targetImg = galleryImgRefs.current.get(selectedId);
-    const fromRect = backFromRectRef.current;
-
-    if (!targetImg || !fromRect) {
-      setOthersFaded(false);
+    const finish = () => {
       setAnimating(false);
-      setSelectedId(null);
-      backFromRectRef.current = null;
+      setActiveId(null);
+      closeFromRectRef.current = null;
+    };
+
+    window.scrollTo(0, scrollYRef.current);
+    const image = listImagesRef.current.get(activeId);
+    if (!image) {
+      setOthersFaded(false);
+      finish();
       return;
     }
+    return runFlip(image, from, () => setOthersFaded(false), finish);
+  }, [openItem, animating, activeId, runFlip]);
 
-    let cancelled = false;
-    const run = () => {
-      const targetRect = targetImg.getBoundingClientRect();
-      if (cancelled) return;
-
-      if (targetRect.width === 0 || targetRect.height === 0) {
-        requestAnimationFrame(run);
-        return;
-      }
-
-      clearImageAnimation(targetImg);
-      const anim = flipAnimate(targetImg, fromRect, targetRect);
-      setOthersFaded(false);
-      anim.finished.then(() => {
-        if (cancelled) return;
-        clearImageAnimation(targetImg);
-        setAnimating(false);
-        setSelectedId(null);
-        currentAnimRef.current = null;
-        backFromRectRef.current = null;
-      }).catch(() => {});
-    };
-
-    run();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedItem, animating, selectedId, clearImageAnimation, flipAnimate]);
-
+  // A resize invalidates every measured position, so jump to the end state.
   useEffect(() => {
     const handleResize = () => {
-      if (selectTimeoutRef.current) {
-        window.clearTimeout(selectTimeoutRef.current);
-        selectTimeoutRef.current = null;
-      }
-
-      if (currentAnimRef.current) {
-        currentAnimRef.current.cancel();
-        currentAnimRef.current = null;
-      }
-
-      fromRectRef.current = null;
-      backFromRectRef.current = null;
+      stopAnimations();
+      openFromRectRef.current = null;
+      closeFromRectRef.current = null;
       setOthersFaded(false);
       setAnimating(false);
-
-      if (!selectedItem) {
-        setSelectedId(null);
+      if (!openItem) {
+        setActiveId(null);
+        onInspectChange(false);
       }
     };
 
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [selectedItem]);
+  }, [openItem, stopAnimations, onInspectChange]);
 
   useEffect(() => {
-    if (selectedItem) {
-      onBackHandlerReady?.(handleBack);
-    } else {
-      onBackHandlerReady?.(null);
-    }
-  }, [selectedItem, handleBack, onBackHandlerReady]);
+    onCloseHandlerChange(openItem ? handleClose : null);
+  }, [openItem, handleClose, onCloseHandlerChange]);
 
-  // Render: when an item is selected, we show the viewer.
-  // When animating-back, viewer is unmounted but gallery shows with others still faded.
+  if (openItem) {
+    return <ImageViewer ref={viewerRef} item={openItem} isDarkMode={isDarkMode} onLockTheme={onLockTheme} />;
+  }
+
   return (
-    <>
-      {selectedItem ? (
-        <ImageViewer ref={viewerRef} image={selectedItem} onBack={handleBack} isDarkMode={isDarkMode} onLockTheme={onLockTheme} />
-      ) : (
-        <div className="text-foreground font-mono min-h-screen">
-          <div className="flex flex-col items-center justify-start">
-            {data.map((item, idx) => {
-              const isFirst = idx === 0;
-              const isSelected = selectedId === item.id;
-              const isFading = othersFaded && !isSelected;
-              return (
-                <div
-                  key={item.id}
-                  className="flex h-screen w-full items-center justify-center"
-                  style={
-                    isFirst && !isExiting
-                      ? {
-                          transform: entering ? 'translateY(100vh)' : 'translateY(0)',
-                          transition: `transform ${ENTER_MS}ms ${ENTER_EASE}`,
-                        }
-                      : undefined
-                  }
-                >
-                  <img
-                    ref={(el) => {
-                      if (el) galleryImgRefs.current.set(item.id, el);
-                      else galleryImgRefs.current.delete(item.id);
-                    }}
-                    src={item.main}
-                    alt={item.title}
-                    loading="eager"
-                    decoding="async"
-                    className={`max-w-[calc(100vw-96px)] max-h-[80vh] ${item.compactMd ? 'md:max-w-[40vw] md:max-h-[32vh] lg:max-w-[24vw] lg:max-h-[24vh]' : 'md:max-w-[calc(100vw-120px)] md:max-h-[80vh] lg:max-w-[80vw] lg:max-h-[80vh]'} object-contain cursor-pointer ${
-                      !animating || isSelected ? 'transition-transform duration-300 ease-out hover:scale-105' : ''
-                    } ${
-                      isFirst && !firstReady && !isExiting ? 'opacity-0' : ''
-                    }`}
-                    style={{
-                      opacity: isFading ? 0 : undefined,
-                      transition: isFading
-                        ? `opacity ${FADE_MS}ms ease-out`
-                        : animating
-                          ? `opacity ${FADE_MS}ms ease-out`
-                          : undefined,
-                    }}
-                    onClick={() => handleSelectItem(item)}
-                  />
-                </div>
-              );
-            })}
+    <div className="text-foreground font-mono min-h-screen">
+      {items.map((item, i) => {
+        const isActive = item.id === activeId;
+        const isFaded = othersFaded && !isActive;
+        const isWaiting = i === 0 && !firstReady && !isExiting;
+        const maxSize = item.compactMd
+          ? 'md:max-w-[40vw] md:max-h-[32vh] lg:max-w-[24vw] lg:max-h-[24vh]'
+          : 'md:max-w-[calc(100vw-120px)] lg:max-w-[80vw]';
+        const hover =
+          !animating || isActive ? 'transition-transform duration-300 ease-out hover:scale-105' : '';
+
+        return (
+          <div key={item.id} className="flex h-screen w-full items-center justify-center">
+            <img
+              ref={(el) => {
+                if (el) listImagesRef.current.set(item.id, el);
+                else listImagesRef.current.delete(item.id);
+              }}
+              src={item.main}
+              alt={item.title}
+              // Coming back from the viewer, the image has to be there in the very first frame.
+              decoding={activeId === null ? 'async' : 'sync'}
+              className={`max-w-[calc(100vw-96px)] max-h-[80vh] ${maxSize} object-contain cursor-pointer ${hover} ${isWaiting ? 'opacity-0' : ''}`}
+              style={{
+                opacity: isFaded ? 0 : undefined,
+                transition: isFaded || animating ? `opacity ${FADE_MS}ms ease-out` : undefined,
+              }}
+              onClick={(event) => handleOpen(item, event.currentTarget)}
+            />
           </div>
-        </div>
-      )}
-    </>
+        );
+      })}
+    </div>
   );
 };
 
